@@ -54,8 +54,7 @@ def run(method, size, parameter, seed):
                 draw = rng.random(size)*cumulative[:,-1]
                 paths[:,k] = (cumulative<=draw[:,None]).sum(axis=1)
         else:
-            keys = pos if method=='PSO' else pos-1.5*relative
-            paths = np.argsort(keys,axis=1,kind='stable')
+            paths = np.argsort(-pos,axis=1,kind='stable')
             spread.append(float(pos.std(axis=0).mean()))
         values = []
         for i,path in enumerate(paths):
@@ -75,8 +74,16 @@ def run(method, size, parameter, seed):
             improved = values<costs
             personal[improved] = pos[improved]
             costs = np.minimum(costs,values)
-            vel = (parameter*vel + 1.5*rng.random(pos.shape)*(personal-pos)
-                   + 1.5*rng.random(pos.shape)*(global_pos-pos))
+            if t == steps - 1:
+                break
+            c1 = c2 = 1.5
+            if method == 'PSO+':
+                # 25 evaluated populations give 24 actual moves, indexed 0..23.
+                fraction = t / (steps - 2)
+                c1 = 2.5 - 2 * fraction
+                c2 = 0.5 + 2 * fraction
+            vel = (parameter*vel + c1*rng.random(pos.shape)*(personal-pos)
+                   + c2*rng.random(pos.shape)*(global_pos-pos))
             pos = np.clip(pos+vel,0,1)
     elapsed = time.perf_counter()-start
     assert sorted(i for b in best for i in b)==list(range(1,n+1))
