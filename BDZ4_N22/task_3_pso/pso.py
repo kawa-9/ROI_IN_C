@@ -3,7 +3,7 @@ import numpy as np
 from task_1_model.model import n, capacity, weights, pack
 
 
-def run_pso(method, size, parameter, seed, steps=25):
+def run_pso(method, size, parameter, seed, steps=25, observer=None):
     rng = np.random.default_rng(seed)
     best = None
     history = []
@@ -17,13 +17,17 @@ def run_pso(method, size, parameter, seed, steps=25):
         paths = np.argsort(-pos,axis=1,kind='stable')
         spread.append(float(pos.std(axis=0).mean()))
         values = []
+        population = []
         for i,path in enumerate(paths):
             bins = pack(path)
             values.append(len(bins))
+            population.append(bins)
             if best is None or len(bins)<len(best):
                 best = bins
                 global_pos = pos[i].copy()
         values = np.array(values)
+        if observer is not None:
+            observer(population, {})
         history.append((len(best), values.tolist()))
         improved = values<costs
         personal[improved] = pos[improved]

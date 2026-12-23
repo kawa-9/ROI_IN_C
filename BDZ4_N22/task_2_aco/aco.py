@@ -3,7 +3,7 @@ import numpy as np
 from task_1_model.model import n, capacity, weights, relative, pack
 
 
-def run_aco(method, size, parameter, seed, steps=25):
+def run_aco(method, size, parameter, seed, steps=25, observer=None):
     rng = np.random.default_rng(seed)
     best = None
     history = []
@@ -23,11 +23,15 @@ def run_aco(method, size, parameter, seed, steps=25):
             draw = rng.random(size)*cumulative[:,-1]
             paths[:,k] = (cumulative<=draw[:,None]).sum(axis=1)
         values = []
+        population = []
         for path in paths:
             bins = pack(path)
             values.append(len(bins))
+            population.append(bins)
             if best is None or len(bins)<len(best):
                 best = bins
+        if observer is not None:
+            observer(population, {})
         history.append((len(best), values))
         tau *= 1-parameter
         for path, cost in zip(paths,values):
