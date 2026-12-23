@@ -31,7 +31,10 @@ for index, section in enumerate(root.xpath('//section')):
                 ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#f2f6f7')])]))
             story.extend([table,Spacer(1,5)])
         elif tag=='img':
-            story.append(Image(element.get('src').replace('.svg','.png'),width=475,height=142.5))
+            figure=Image(element.get('src').replace('.svg','.png'))
+            figure.drawHeight=475*figure.imageHeight/figure.imageWidth
+            figure.drawWidth=475
+            story.append(figure)
         else:
             size={'h2':15,'h1':22,'small':9}.get(tag,10)
             style=ParagraphStyle(tag,fontName='DejaB' if tag in ('h1','h2') else 'Deja',

@@ -9,21 +9,69 @@ end=d[d.iteration==25]
 methods=list(d.method.unique())
 def table(headers,rows):
     return '<table><thead><tr>'+''.join('<th>'+str(x)+'</th>' for x in headers)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+str(c)+'</td>' for c in r)+'</tr>' for r in rows)+'</tbody></table>'
-def fig(name, panels):
-    f,axes=plt.subplots(1,len(panels),figsize=(9,2.7),layout='constrained')
-    styles=['-','--','-.',':']
-    for ax,(data,x,y,title,xlabel,ylabel) in zip(axes,panels):
-        for style,(method,g) in zip(styles,data.groupby('method')):
-            vals=g.groupby(x)[y].mean()
-            ax.plot(vals.index,vals,label=method,ls=style,lw=2)
-        ax.set(title=title,xlabel=xlabel,ylabel=ylabel);ax.grid(alpha=.22);ax.legend(fontsize=7,ncol=2)
-        if y=='gbest':
-            ax.axhline(23,color='grey',lw=0.8,ls=':')
-            ax.set_ylim(min(23,g[y].min())-0.15,data[y].max()+0.2)
-    f.savefig(name.replace('.svg','.png'),dpi=160);f.savefig(name);plt.close(f)
-fig('dynamics.svg',[(base,'iteration','gbest','По итерациям','Итерация','Среднее gbest'),(base,'evaluations','gbest','По вычислениям функции','Вычисления','Среднее gbest')])
-fig('params.svg',[(end[end.parameter.isin([.2,.7])],'size','gbest','Размер группы','Агентов','Среднее gbest'),(base.dropna(subset=['spread']),'iteration','spread','Разброс позиций PSO','Итерация','Среднее отклонение')])
-fig('tuning.svg',[(end[(end['size']==16)&end.method.str.startswith('ACO')],'parameter','gbest','Испарение феромона','ρ','Среднее gbest'),(end[(end['size']==16)&end.method.str.startswith('PSO')],'parameter','gbest','Инерция частиц','ω','Среднее gbest')])
+import numpy as np
+from matplotlib.ticker import PercentFormatter, MaxNLocator
+
+palette = {'ACO':'#00796b','ACO+':'#b25600','PSO':'#3363a0','PSO+':'#854998'}
+candidate_values = d.candidate_K.map(json.loads)
+d['share24'] = [np.mean(np.asarray(v)==24) for v in candidate_values]
+base = d[(d['size']==16)&d.parameter.isin([.2,.7])]
+end = d[d.iteration==25]
+plt.rcParams.update({'font.size':10,'axes.spines.right':False,'axes.spines.top':False})
+def save_chart(fig,name):
+    for suffix in ['png','svg']:
+        fig.savefig(f'{name}.{suffix}',dpi=165)
+    plt.close(fig)
+
+fig,axes=plt.subplots(2,2,figsize=(10,6.6),layout='constrained',sharey=True)
+for ax,(method,color) in zip(axes.flat,palette.items()):
+    sample=base[base.method==method]
+    vals=np.stack(sample.candidate_K.map(json.loads)).reshape(6,25,16)
+    assert sample.seed.tolist()==np.repeat(range(1,7),25).tolist()
+    # Sequential budget within each evaluated population, in candidate index order.
+    best_by_eval=np.minimum.accumulate(vals.reshape(6,400),axis=1).mean(axis=0)
+    it=np.arange(1,26)
+    vals_by_generation=vals.transpose(1,0,2).reshape(25,-1)
+    lo,hi=np.percentile(vals_by_generation,[10,90],axis=1,method='nearest')
+    ax.fill_between(it,lo,hi,color=color,alpha=.16,step='mid',label='10–90 % решений')
+    ax.plot(it,vals_by_generation.mean(axis=1),color=color,marker='o',ms=2.8,label='Среднее K')
+    ax.step(np.arange(1,401)/16,best_by_eval,where='post',color='#202b35',lw=1.5,ls='--',label='Лучшее K, ср. по запускам')
+    ax.set(title=method,xlim=(0,25.3),xlabel='Итерация',ylabel='Контейнеры, K',xticks=[1,5,10,15,20,25])
+    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.grid(axis='y',alpha=.2)
+    top=ax.secondary_xaxis('top',functions=(lambda t:t*16,lambda e:e/16))
+    top.set_xticks([16,80,160,240,320,400]);top.set_xlabel('Вычисления функции',fontsize=8)
+    ax.title.set_fontweight('bold')
+    ax.legend(loc='upper right',fontsize=7)
+save_chart(fig,'dynamics')
+
+fig,(ax,right)=plt.subplots(1,2,figsize=(10,3.8),layout='constrained')
+default=d[d.parameter.isin([.2,.7])]
+def quality_cells(ax,data,columns,labels):
+    matrix=np.array([[data[(data.method==m)&(data[columns]==c)].share24.mean()
+                      for c in labels] for m in data.method.unique()])
+    ax.imshow(matrix,cmap='Blues',vmin=0,vmax=1,aspect='auto')
+    ax.set_yticks(range(len(matrix)),data.method.unique())
+    ax.set_xticks(range(len(labels)),labels)
+    for i,row in enumerate(matrix):
+        for j,value in enumerate(row):
+            ax.text(j,i,f'{value:.0%}',ha='center',va='center',color='white' if value>.55 else '#102438')
+quality_cells(ax,default,'size',[8,16,32])
+ax.set(title='Упаковки в 24 контейнера',xlabel='Размер группы')
+for m in ['PSO','PSO+']:
+    g=base[base.method==m].groupby('iteration').spread
+    right.plot(g.mean(),color=palette[m],label=m,lw=2)
+    right.fill_between(g.mean().index,g.min(),g.max(),color=palette[m],alpha=.12)
+right.set(title='Разброс позиций частиц',xlabel='Итерация',ylabel='Среднее отклонение координат')
+right.legend();right.grid(alpha=.2)
+save_chart(fig,'params')
+
+fig,axes=plt.subplots(1,2,figsize=(10,2.7),layout='constrained')
+for ax,prefix,caption in zip(axes,['ACO','PSO'],['Испарение ρ','Инерция ω']):
+    sample=d[(d['size']==16)&d.method.str.startswith(prefix)]
+    quality_cells(ax,sample,'parameter',sorted(sample.parameter.unique()))
+    ax.set(title='Доля решений с K = 24',xlabel=caption)
+save_chart(fig,'tuning')
 types=sorted(set(weights),reverse=True)
 ids=collections.defaultdict(list)
 for i,w in enumerate(weights,1):ids[w].append(i)
@@ -42,11 +90,13 @@ summary=[]
 for m,g in base.groupby('method'):
     s=g[g.iteration==25]
     summary.append([m,' / '.join(map(str,s.gbest)),f'{s.gbest.mean():.1f}',f'{s.gbest.std():.1f}',f'{s.seconds_per_run.mean():.4f}'])
-p3="""<small>Эксперимент · качество и вычислительные затраты</small><h2>5.1–5.5. Сравнение качества, устойчивости, времени и сходимости</h2><p>Для каждого метода проверены четыре конфигурации. В каждой выполнены шесть запусков с seed от 1 до 6. Каждый запуск включает 25 оценённых поколений, первое — инициализация. Один кандидат требует одного вычисления K. Основной режим — 16 агентов, ρ = 0,2 для ACO и ω = 0,7 для PSO. Бюджет на запуск равен 16 × 25 = 400 вычислений.</p>"""+table(['Метод','K по шести запускам','Среднее','Выб. σ','Время, с¹'],summary)+"""<p>¹ Среднее время одного запуска в данной реализации Python/NumPy. Оно включает построение, декодирование и обновление состояния. При одинаковом бюджете PSO работал быстрее: ACO выполняет 95 последовательных вероятностных выборов на одну перестановку.</p><img src="dynamics.svg"><p>gbest(t) — наименьшее K среди всех кандидатов, оценённых к концу поколения t. В основном режиме каждый метод во всех шести запусках получил 24 уже в первом поколении. Все четыре линии совпадают; к 25-му поколению улучшения до 23 не произошло. Первый замер на правом графике соответствует 16 вычислениям.</p><img src="params.svg"><p>При 8, 16 и 32 агентах бюджеты составили соответственно 200, 400 и 800 вычислений. Конечное качество одинаково. Справа показан средний по 96 координатам разброс позиций частиц (стандартное отклонение по рою), усреднённый по запускам. При 16 частицах и ω = 0,7 начальный разброс равен 0,278 для обеих версий. К концу он составил 0,185 для PSO и 0,134 для TVAC. В этих запусках позиции TVAC сильнее сблизились при том же K.</p>"""
+p3="""<small>Эксперимент · качество и вычислительные затраты</small><h2>5.1–5.5. Сравнение качества, устойчивости, времени и сходимости</h2><p>Для каждого метода проверены четыре конфигурации. В каждой выполнены шесть запусков с seed от 1 до 6. Каждый запуск включает 25 оценённых поколений, первое — инициализация. Один кандидат требует одного вычисления K. Основной режим — 16 агентов, ρ = 0,2 для ACO и ω = 0,7 для PSO. Бюджет на запуск равен 16 × 25 = 400 вычислений.</p>"""+table(['Метод','K по шести запускам','Среднее','Выб. σ','Время, с¹'],summary)+"""<p>¹ Среднее время одного запуска в данной реализации Python/NumPy. Оно включает построение, декодирование и обновление состояния. При одинаковом бюджете PSO работал быстрее: ACO выполняет 95 последовательных вероятностных выборов на одну перестановку.</p><p>gbest(t) — наименьшее K среди всех кандидатов, оценённых к концу поколения t. В основном режиме каждый метод во всех шести запусках получил 24 уже в первом поколении. На следующей странице методы показаны отдельно. Общая нижняя шкала обозначает номер поколения, верхняя — накопленный бюджет при 16 агентах.</p>"""
+plots="""<h2>Как менялись решения внутри поколений</h2><img src="dynamics.svg"><p>Цветная кривая — среднее K по 96 упаковкам поколения (16 агентов × 6 запусков). Полоса охватывает значения от 10-го до 90-го процентиля. Пунктир — среднее по шести запускам лучшее K с начала поиска, пересчитанное после каждой оценки в порядке номеров агентов. Чем ниже K, тем лучше. Точный минимум равен 23.</p>"""
+p3 += """<img src="params.svg"><p>При 8, 16 и 32 агентах бюджеты составили соответственно 200, 400 и 800 вычислений. Конечный минимум равен 24 во всех конфигурациях. Слева в каждой ячейке указана доля всех оценённых кандидатов с K = 24 за 25 поколений и шесть запусков. Справа показан средний по 96 координатам разброс позиций частиц (стандартное отклонение по рою), усреднённый по запускам; полоса показывает минимум и максимум по шести запускам. При 16 частицах и ω = 0,7 начальный разброс равен 0,278 для обеих версий. К концу он составил 0,185 для PSO и 0,134 для TVAC. В этих запусках позиции TVAC сильнее сблизились при том же K.</p>"""
 rows=[]
 for m,g in end.groupby('method'):
     for (s,p),a in g.groupby(['size','parameter']):
         rows.append([m,s,p,f'{a.gbest.min()}–{a.gbest.max()}',f'{a.seconds_per_run.mean():.4f}'])
-p4="""<small>Эксперимент · параметры и выводы</small><h2>2.3–2.5 и 3.3–3.5. Исследование параметров</h2>"""+table(['Метод','Агентов','ρ или ω','Мин.–макс. K','Среднее время, с'],rows)+"""<img src="tuning.svg"><p>При 16 агентах увеличение испарения с 0,2 до 0,5 и снижение инерции с 0,7 до 0,4 дали тот же конечный результат во всех повторах. Линии исходной и модифицированной версий на каждом графике совпадают.</p><p><b>5.6. Вывод.</b> Изменение β у ACO и расписание TVAC у PSO дали то же итоговое число контейнеров, что и их базовые версии. По конечному качеству и устойчивости все версии равны. Из проверенных размеров группы наиболее экономичны 8 агентов. Для достижения оптимума при K = 23 суммарный остаток всех контейнеров должен быть всего 29 единиц; при K = 24 он равен 10 029. Функция K присваивает одинаковую оценку всем упаковкам в 24 контейнера независимо от распределения свободного места.</p>"""
+p4="""<small>Эксперимент · параметры и выводы</small><h2>2.3–2.5 и 3.3–3.5. Исследование параметров</h2>"""+table(['Метод','Агентов','ρ или ω','Мин.–макс. K','Среднее время, с'],rows)+"""<img src="tuning.svg"><p>При 16 агентах увеличение испарения с 0,2 до 0,5 и снижение инерции с 0,7 до 0,4 дали тот же конечный результат во всех повторах. В ячейках показано, как часто кандидаты достигали K = 24 при каждом значении параметра (все 25 поколений, шесть запусков). Более тёмная ячейка означает более высокую долю.</p><p><b>5.6. Вывод.</b> Изменение β у ACO и расписание TVAC у PSO дали то же итоговое число контейнеров, что и их базовые версии. По конечному качеству и устойчивости все версии равны. Из проверенных размеров группы наиболее экономичны 8 агентов. Для достижения оптимума при K = 23 суммарный остаток всех контейнеров должен быть всего 29 единиц; при K = 24 он равен 10 029. Функция K присваивает одинаковую оценку всем упаковкам в 24 контейнера независимо от распределения свободного места.</p>"""
 p5="""<small>Проверка точного результата · BPPLIB</small><h2>Оптимальная упаковка в 23 контейнера</h2><p>Номера предметов начинаются с 1 и соответствуют порядку строк с весами в исходном файле. Эталон VPS из BPPLIB задаёт типы размеров. Одинаковым экземплярам каждого типа назначены разные исходные номера.</p>"""+table(['Контейнер','Номера предметов','Загрузка','Остаток'],[[i,', '.join(map(str,b)),load,10000-load] for i,(b,load) in enumerate(zip(exact,loads),1)])+"""<p>Проверка: номера 1–96 встречаются по одному разу, загрузка каждого контейнера ≤ 10 000, сумма остатков равна 23 × 10 000 − 229 971 = 29.</p><p>Исходные данные и эталон: <a href="https://github.com/mdelorme2/BPPLIB/tree/main/Instances">BPPLIB, Instances</a>, архивы Benchmarks/3_Wäscher.rar и Solutions/Results_VPS.rar, таблица Solutions/Solutions.xlsx (лист Wäscher). В приложенном проекте packings.json содержит найденные эвристиками упаковки, optimal.json — эталон.</p>"""
-Path('report.html').write_text('<meta charset="utf-8"><style>@page{size:A4;margin:16mm 18mm}body{font:11pt/1.36 "DejaVu Sans",sans-serif;color:#142938}section{break-after:page}section:last-child{break-after:auto}small{color:#386071}h1{font-size:26pt;line-height:1.13}h2{font-size:16pt;margin:12px 0 7px}p{margin:8px 0}table{border-collapse:collapse;width:100%;font-size:9pt}th,td{text-align:left;padding:2px 6px;border-bottom:1px solid #cedce0}th,.eq{background:#edf4f5}.eq{padding:9px 14px;line-height:1.55}img{width:100%;display:block;margin:10px 0}a{color:#116575}</style>'+pages(p1,p2,pso,p4,p3,p5))
+Path('report.html').write_text('<meta charset="utf-8"><style>@page{size:A4;margin:16mm 18mm}body{font:11pt/1.36 "DejaVu Sans",sans-serif;color:#142938}section{break-after:page}section:last-child{break-after:auto}small{color:#386071}h1{font-size:26pt;line-height:1.13}h2{font-size:16pt;margin:12px 0 7px}p{margin:8px 0}table{border-collapse:collapse;width:100%;font-size:9pt}th,td{text-align:left;padding:2px 6px;border-bottom:1px solid #cedce0}th,.eq{background:#edf4f5}.eq{padding:9px 14px;line-height:1.55}img{width:100%;display:block;margin:10px 0}a{color:#116575}</style>'+pages(p1,p2,pso,p4,p3,plots,p5))
