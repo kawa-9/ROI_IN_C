@@ -1,11 +1,11 @@
-"""Запуск: python repair.py. Предметы в упаковках нумеруются с единицы."""
+"""Запуск: python -m task_2_aco.repair. Предметы в упаковках нумеруются с единицы."""
 from pathlib import Path
 import csv
 import json
 from time import perf_counter
 
 import numpy as np
-from solve import capacity, n, pack, weights
+from task_1_model.model import capacity, n, pack, weights
 
 METHODS = ('ACO', 'Переносы', 'Переносы и обмены')
 
